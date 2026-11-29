@@ -46,3 +46,6 @@ __pycache__
 README.md
 SECURITY.md
 LICENSE.md
+
+# The dashboard's Sensa Market sign-in (see .gitignore).
+sensa-mcp/

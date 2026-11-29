@@ -41,3 +41,7 @@ venv/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# The dashboard keeps its Sensa Market sign-in here when it runs beside a checkout
+# (Settings -> Sensa Market connection). A token: never commit it, never bake it in.
+sensa-mcp/
