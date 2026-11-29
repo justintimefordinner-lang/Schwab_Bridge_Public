@@ -82,6 +82,10 @@ RUN grep -v -i '^[[:space:]]*streamlit' /tmp/requirements.txt > /tmp/requirement
 # the build context; the rm below is belt and braces on top of that.
 COPY . /opt/bridge
 
+# Fail the build on a Python syntax error instead of shipping it: nothing else
+# compiles these files before the Pi runs them. Top level only (-l).
+RUN python -m compileall -q -l /opt/bridge
+
 # Pin the six working-directory state names to symlinks onto /state.
 RUN rm -rf /opt/bridge/reauth_inbox /opt/bridge/task_inbox \
  && rm -f  /opt/bridge/.env /opt/bridge/credentials.env \

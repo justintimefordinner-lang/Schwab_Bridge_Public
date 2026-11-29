@@ -322,6 +322,14 @@ def scan(force: bool = False) -> dict:
         print(f"quant scan: hedge chain failed ({exc})")
         hedge = None
 
+    # QQQ and SMH put chains, VIX futures and the day's vol moves for the dashboard's
+    # Hedge Desk page, in a file of their own (hedge-desk.json).
+    try:
+        import hedge_desk
+        hedge_desk.write(c, data_dir)
+    except Exception as exc:  # noqa: BLE001 — the hedge desk file must not sink the scan
+        print(f"quant scan: hedge desk failed ({exc})")
+
     # Picks first, richest yield at the top; then the rest by how close they came.
     rows.sort(key=lambda r: (r["pick"] is None, -(r["pick"] or r["best"] or {}).get("yield30", 0)))
     payload = {

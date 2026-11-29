@@ -116,6 +116,7 @@ browser and copy the fresh `token.json` over, then restart the service.)
 | `schwab_client.py`      | Read-only Schwab data layer (balances, positions, orders)|
 | `export_to_app.py`      | Writes the dashboard JSON snapshot                       |
 | `sectors.py`            | Ticker → sector cache (`data/sectors.json`) from Yahoo   |
+| `hedge_desk.py`         | QQQ/SMH put chains, VIX futures and vol moves for the Hedge Desk (`data/hedge-desk.json`), on the hourly scan |
 | `sync_trade_history.py` | Builds trade / transaction history                       |
 | `app.py`                | Optional standalone Streamlit view                       |
 
