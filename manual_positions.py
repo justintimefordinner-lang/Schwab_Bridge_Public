@@ -168,7 +168,8 @@ def structured_options_value(rows: list[dict[str, Any]]) -> float:
         CSP            → collateral (strike × 100 × qty) + its P/L
         LEAP / hedge   → market value (long assets)
         covered call   → its P/L only (the shares carry the capital)
-        vertical       → defined risk (strike width × 100 × contracts) + P/L
+        vertical       → sold for a credit: defined risk (strike width × 100 × contracts) + P/L;
+                         bought for a debit: what it is worth now (the debit + its P/L)
         anything else  → market value if long, P/L if short
     A short put is therefore never a negative number here."""
     total = 0.0
@@ -188,6 +189,13 @@ def structured_options_value(rows: list[dict[str, Any]]) -> float:
         else:
             total += _leg_pnl(r)
     for legs in spreads.values():
+        # A bought vertical (net premium paid) ties up what was paid for it, not its
+        # width: that plus its P/L is what it would sell for. Counting the width put
+        # (width − debit) of money that was never there into the account's value.
+        signed = lambda leg, field: (1 if leg.get("side") == "long" else -1) * (leg.get(field) or 0.0) * 100 * (leg.get("qty") or 0)
+        if sum(signed(leg, "entryPerShare") for leg in legs) > 0:
+            total += sum(signed(leg, "mark") for leg in legs)
+            continue
         strikes = [leg.get("strike") or 0.0 for leg in legs]
         width = max(strikes) - min(strikes) if len(strikes) > 1 else 0.0
         contracts = min(leg.get("qty") or 0 for leg in legs) if legs else 0
