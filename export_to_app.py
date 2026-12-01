@@ -722,9 +722,70 @@ def _covered_calls_for(sc, c, ticker: str, spot: float | None, cache: dict,
         "gamma": gam if gam is not None else ent.get("gamma"),
         # A pull is a full answer: no strike with a bid means no list, not yesterday's.
         "chain": rows,
+        # The long-dated calls keep their own, slower clock (see _leaps_for).
+        **{k: ent[k] for k in ("leaps", "leapsTs") if k in ent},
     }
     cache[ticker] = upd
     return upd
+
+
+# Long-dated calls for shares: the wheel study buys one ~0.75-delta call 420-480 days out
+# per 100 assigned shares. A little wider than that window is kept, so the trader can see
+# an expiration that is about to enter it.
+LEAPS_MIN_DTE, LEAPS_MAX_DTE = 330, 490
+LEAPS_MIN_DELTA, LEAPS_MAX_DELTA = 0.40, 0.97
+LEAPS_TTL_SEC = 1800  # these move slowly: one pull per ticker every half hour
+
+
+def _leaps_rows(chain: dict) -> list[dict] | None:
+    """Every call with an ask, 330 to 490 days out, between 0.40 and 0.97 delta. Compact
+    rows, nearest expiration first; `iv` is a fraction (0.45 = 45%), None when Schwab
+    sends none."""
+    out: list[dict] = []
+    for key, strikes in (chain.get("callExpDateMap") or {}).items():
+        try:
+            exp, dte = key.split(":")[0], int(key.split(":")[1])
+        except (IndexError, ValueError):
+            continue
+        if not (LEAPS_MIN_DTE <= dte <= LEAPS_MAX_DTE):
+            continue
+        for strike_s, lst in (strikes or {}).items():
+            try:
+                strike = float(strike_s)
+                row = lst[0]
+                bid = float(row.get("bid") or 0.0)
+                ask = float(row.get("ask") or 0.0)
+            except (TypeError, ValueError, IndexError, AttributeError):
+                continue
+            dl = _call_delta(row)
+            if ask <= 0 or dl is None or not (LEAPS_MIN_DELTA <= dl <= LEAPS_MAX_DELTA):
+                continue
+            mark = row.get("mark")
+            if not isinstance(mark, (int, float)) or mark <= 0:
+                mark = (bid + ask) / 2 if bid > 0 else ask
+            vol = row.get("volatility")
+            iv = round(float(vol) / 100, 4) if isinstance(vol, (int, float)) and 0 < vol < 500 else None
+            out.append({"exp": exp, "dte": dte, "strike": _round(strike), "bid": _round(bid), "ask": _round(ask),
+                        "mark": _round(mark), "delta": _round(dl, 3), "iv": iv})
+    out.sort(key=lambda r: (r["dte"], r["strike"]))
+    return out or None
+
+
+def _leaps_for(sc, c, ticker: str, cache: dict, now_ts: float, market_open: bool) -> list[dict] | None:
+    """The long-dated call rows for a ticker, cached in the covered-call cache under their
+    own timestamp. Off hours the cached rows are served; a ticker never pulled is pulled once."""
+    ent = cache.get(ticker) or {}
+    fresh = ent.get("leapsTs") is not None and (now_ts - ent["leapsTs"]) < LEAPS_TTL_SEC
+    if fresh or (not market_open and "leaps" in ent):
+        return ent.get("leaps")
+    chain = sc.get_leaps_calls(c, ticker, LEAPS_MIN_DTE, LEAPS_MAX_DTE)
+    if not chain:
+        return ent.get("leaps")
+    rows = _leaps_rows(chain)
+    ent = cache.setdefault(ticker, {})
+    ent["leapsTs"] = now_ts
+    ent["leaps"] = rows
+    return rows
 
 
 def _enrich_covered_calls(sc, c, account_data: dict, cache: dict,
@@ -740,6 +801,12 @@ def _enrich_covered_calls(sc, c, account_data: dict, cache: dict,
                 e["callChain"] = res["chain"]
             if res.get("gamma"):
                 e["gamma"] = res["gamma"]
+            try:
+                leaps = _leaps_for(sc, c, e["symbol"], cache, now_ts, market_open)
+            except Exception:                # never let the extra list cost the ladder
+                leaps = None
+            if leaps:
+                e["leapsChain"] = leaps
 
 
 def _account_labels() -> tuple[dict[str, str], str | None]:

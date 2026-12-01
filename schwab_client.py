@@ -785,3 +785,26 @@ def get_option_chain(c: "client.Client", symbol: str, days: int = 45,
     if not (data.get("callExpDateMap") or data.get("putExpDateMap")):
         return None
     return data
+
+
+def get_leaps_calls(c: "client.Client", symbol: str, min_days: int = 330, max_days: int = 490,
+                    strike_count: int = 120) -> dict | None:
+    """Raw call chain for the expirations `min_days`..`max_days` out: the long-dated calls
+    the wheel study pairs with assigned shares (about 0.75 delta, 420-480 days). Calls only,
+    and a wide strike count, since a 0.75-delta call that far out is struck well below the
+    price. None on any error, so one bad symbol can't break the run."""
+    from datetime import date as _date, timedelta as _td
+    try:
+        resp = c.get_option_chain(
+            symbol,
+            contract_type=c.Options.ContractType.CALL,
+            strike_count=strike_count,
+            from_date=_date.today() + _td(days=min_days),
+            to_date=_date.today() + _td(days=max_days),
+            include_underlying_quote=True,
+        )
+        resp.raise_for_status()
+    except Exception:
+        return None
+    data = resp.json() or {}
+    return data if data.get("callExpDateMap") else None
