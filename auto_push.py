@@ -65,6 +65,14 @@ except Exception as _quant_exc:  # noqa: BLE001
     quant_scan = None
     print(f"[auto_push] quant_scan unavailable: {_quant_exc}", flush=True)
 
+# Next-earnings dates from Yahoo, once a day on a thread of its own (Schwab has none).
+# Optional like the rest: without it the Brief's earnings flags use whatever is on file.
+try:
+    import fetch_earnings
+except Exception as _earnings_exc:  # noqa: BLE001
+    fetch_earnings = None
+    print(f"[auto_push] fetch_earnings unavailable: {_earnings_exc}", flush=True)
+
 try:
     from zoneinfo import ZoneInfo
     _ET = ZoneInfo("America/New_York")
@@ -255,6 +263,7 @@ def main() -> None:
         except Exception as exc:  # noqa: BLE001
             _log(f"reauth: init status failed — {exc}")
     status: dict = {}
+    earnings_next = time.time() + 120
     try:
         while True:
             now = time.time()
@@ -288,6 +297,17 @@ def main() -> None:
                     quant_scan.process(_log)
                 except Exception as exc:  # noqa: BLE001
                     _log(f"quant_scan: error — {exc}")
+
+            # Earnings dates: looked at every ten minutes, fetched when the last full
+            # lookup is 20 hours old. It starts two minutes in, so the first account
+            # pull has written the holdings it reads.
+            if fetch_earnings is not None and now >= earnings_next:
+                earnings_next = now + 600
+                try:
+                    if fetch_earnings.daily(_log):
+                        _log("earnings: daily lookup started")
+                except Exception as exc:  # noqa: BLE001
+                    _log(f"earnings: error — {exc}")
 
             # Daily post-open forced run (e.g. 9:40 ET). Fires once per trading day
             # within the catch window. _run_window() is active only on trading days
