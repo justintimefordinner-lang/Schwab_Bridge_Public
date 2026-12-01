@@ -652,6 +652,43 @@ def _covered_calls_from_chain(chain: dict, spot: float | None) -> list[dict] | N
     return out or None
 
 
+CC_CHAIN_MIN_DTE, CC_CHAIN_MAX_DTE = 7, 21   # the wheel study's covered-call window
+
+
+def _call_chain_rows(chain: dict, spot: float | None) -> list[dict] | None:
+    """Every call with a bid, 7 to 21 days out, struck at the money or above: the strikes
+    the wheel study's call rule searched (the furthest one at or above cost still paying
+    0.5% of cost a week). The four ~30-delta rows above sit below cost once shares are
+    under water, which left such shares with no call to sell. Compact rows, nearest first."""
+    if not chain or not spot:
+        return None
+    out: list[dict] = []
+    for key, strikes in (chain.get("callExpDateMap") or {}).items():
+        try:
+            exp, dte = key.split(":")[0], int(key.split(":")[1])
+        except (IndexError, ValueError):
+            continue
+        if not (CC_CHAIN_MIN_DTE <= dte <= CC_CHAIN_MAX_DTE):
+            continue
+        for strike_s, lst in (strikes or {}).items():
+            try:
+                strike = float(strike_s)
+                row = lst[0]
+                bid = float(row.get("bid") or 0.0)
+                ask = float(row.get("ask") or 0.0)
+            except (TypeError, ValueError, IndexError, AttributeError):
+                continue
+            if strike < spot or bid <= 0:
+                continue
+            mark = row.get("mark")
+            if mark is None or mark <= 0:
+                mark = (bid + ask) / 2 if ask > 0 else bid
+            out.append({"exp": exp, "dte": dte, "strike": _round(strike), "bid": _round(bid),
+                        "mark": _round(mark), "delta": _round(_call_delta(row))})
+    out.sort(key=lambda r: (r["dte"], r["strike"]))
+    return out or None
+
+
 def _covered_calls_for(sc, c, ticker: str, spot: float | None, cache: dict,
                        now_ts: float, market_open: bool) -> dict:
     """Covered-call quotes AND gamma walls for a ticker, computed off ONE call+put
@@ -659,7 +696,10 @@ def _covered_calls_for(sc, c, ticker: str, spot: float | None, cache: dict,
     TTL and refreshed only in market hours."""
     ent = cache.get(ticker) or {}
     fresh = ent.get("ts") is not None and (now_ts - ent["ts"]) < CC_TTL_SEC
-    if fresh or (not market_open and (ent.get("cc") is not None or ent.get("gamma") is not None)):
+    # Off hours a cached entry is served as it is, except one written before the full call
+    # list existed ("chain" missing): that one is pulled once more, so the list is there
+    # without waiting for the next open.
+    if fresh or (not market_open and "chain" in ent and (ent.get("cc") is not None or ent.get("gamma") is not None)):
         return ent
     try:
         chain = sc.get_option_chain(c, ticker, days=40, strike_count=60, puts_only=False)
@@ -672,10 +712,16 @@ def _covered_calls_for(sc, c, ticker: str, spot: float | None, cache: dict,
     gam = gamma_profile(chain, spot)
     if cc is None and gam is None:           # bad pull — keep whatever we had cached
         return ent
+    try:
+        rows = _call_chain_rows(chain, spot)
+    except Exception:                        # never let the extra list cost the ladder
+        rows = None
     upd = {
         "ts": now_ts,
         "cc": cc if cc is not None else ent.get("cc"),
         "gamma": gam if gam is not None else ent.get("gamma"),
+        # A pull is a full answer: no strike with a bid means no list, not yesterday's.
+        "chain": rows,
     }
     cache[ticker] = upd
     return upd
@@ -690,6 +736,8 @@ def _enrich_covered_calls(sc, c, account_data: dict, cache: dict,
             res = _covered_calls_for(sc, c, e["symbol"], e.get("price"), cache, now_ts, market_open)
             if res.get("cc"):
                 e["coveredCalls"] = res["cc"]
+            if res.get("chain"):
+                e["callChain"] = res["chain"]
             if res.get("gamma"):
                 e["gamma"] = res["gamma"]
 
