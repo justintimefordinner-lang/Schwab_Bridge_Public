@@ -66,6 +66,16 @@ def _fetch_puts(c, sym: str, first: int, last: int, strike_count: int) -> dict |
     return data if data.get("putExpDateMap") else None
 
 
+def _prev_close(chain: dict) -> float | None:
+    """The fund's previous close, from the quote Schwab sends with the chain. The trader reads
+    a "new low" off closes, not off prices touched during the day."""
+    try:
+        v = float((chain.get("underlying") or {}).get("close") or 0)
+    except (TypeError, ValueError):
+        return None
+    return round(v, 2) if v > 0 else None
+
+
 def _spot_of(chain: dict) -> float | None:
     spot = chain.get("underlyingPrice") or (chain.get("underlying") or {}).get("last")
     try:
@@ -114,9 +124,10 @@ def _rows(chain: dict, spot: float, lo: float, hi: float, targets: tuple, coarse
 
 
 def put_chain(c, sym: str) -> dict | None:
-    """{"sym", "price", "puts": [...]} for one fund, or None when nothing loaded."""
+    """{"sym", "price", "prevClose", "puts": [...]} for one fund, or None when nothing loaded."""
     today = date.today()
     spot = None
+    prev = None
     puts: list[dict] = []
     for n, (first, last, count, lo, hi, targets) in enumerate(WINDOWS):
         chain = _fetch_puts(c, sym, first, last, count)
@@ -127,12 +138,13 @@ def put_chain(c, sym: str) -> dict | None:
         if not s:
             continue
         spot = s
+        prev = _prev_close(chain) or prev
         coarse = n > 0 and s >= COARSE_ABOVE
         puts.extend(_rows(chain, s, lo, hi, targets, coarse, today))
     if not spot or not puts:
         return None
     puts.sort(key=lambda p: (p["dte"], p["strike"]))
-    return {"sym": sym, "price": round(spot, 2), "puts": puts}
+    return {"sym": sym, "price": round(spot, 2), "prevClose": prev, "puts": puts}
 
 
 def _third_friday(year: int, month: int) -> date:
