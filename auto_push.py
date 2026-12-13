@@ -230,12 +230,6 @@ def main() -> None:
         # per name). Hourly during the session; it skips itself when the market is closed.
         targets.append(["quant", quant_scan.main, quant_interval, 0.0])
 
-    if os.environ.get("DESK_FEED", "0").strip() == "1":
-        # Same-day SPX prices for the Spread Desk paper book (desk_feed.py). Opt-in, and last
-        # in the list so account updates always go first. Idle outside market hours.
-        import desk_feed
-        targets.append(["desk", desk_feed.main, 60, 0.0])
-
     if not targets:
         raise SystemExit(
             "Nothing to push. Set at least one *_PUSH_INTERVAL > 0."
