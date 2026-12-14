@@ -1,5 +1,5 @@
 streamlit>=1.50
-schwab-py>=1.5
+schwab-py>=1.5,<2.0
 python-dotenv>=1.0
 pandas>=2.2
 yfinance>=0.2
